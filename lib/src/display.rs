@@ -142,6 +142,13 @@ impl Display {
         self.handle
     }
 
+    /// Wraps `handle` without calling libva, for the Miri tests, which define the libva entry
+    /// points they reach. `drm_file` is any open file.
+    #[cfg(all(test, miri))]
+    pub(crate) fn for_mocked_libva(handle: bindings::VADisplay, drm_file: File) -> Rc<Self> {
+        Rc::new(Self { handle, drm_file })
+    }
+
     /// Queries supported profiles by this display by wrapping `vaQueryConfigProfiles`.
     pub fn query_config_profiles(&self) -> Result<Vec<bindings::VAProfile::Type>, VaError> {
         // Safe because `self` represents a valid VADisplay.
