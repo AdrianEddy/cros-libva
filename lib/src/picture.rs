@@ -274,14 +274,21 @@ impl<S: PictureReclaimableSurface, T> Picture<S, T> {
     ///
     /// Derived images are a direct view (i.e. without any copy) on the buffer content of the
     /// `Picture`. On the other hand, not all `Pictures` can be derived.
-    pub fn derive_image<'a, D: SurfaceMemoryDescriptor + 'a>(
+    ///
+    /// # Safety
+    ///
+    /// Those of [`Image::derive_from`], for the picture's surface: while the returned image
+    /// lives, no other CPU mapping of the surface's memory exists, and nothing else reads or
+    /// writes it.
+    pub unsafe fn derive_image<'a, D: SurfaceMemoryDescriptor + 'a>(
         &'a self,
         visible_rect: (u32, u32),
     ) -> Result<Image<'a>, VaError>
     where
         T: Borrow<Surface<D>>,
     {
-        Image::derive_from(self.surface(), visible_rect)
+        // Safe because the caller upholds `Image::derive_from`'s contract for this surface.
+        unsafe { Image::derive_from(self.surface(), visible_rect) }
     }
 
     /// Create new image from the `Picture` using `vaCreateImage` and `vaGetImage`.

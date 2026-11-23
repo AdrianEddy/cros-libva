@@ -61,6 +61,12 @@ fn get_va_version(va_h_path: &str) -> (u32, u32) {
 }
 
 fn main() {
+    // The libva version cfgs set below, declared to rustc's cfg check whichever of them a build
+    // sets (and before the early return for docs, which sets none).
+    for version in ["1_16", "1_19", "1_20", "1_21", "1_22", "1_23"] {
+        println!("cargo::rustc-check-cfg=cfg(libva_{version}_or_higher)");
+    }
+
     // Do not require dependencies when generating docs.
     if std::env::var("CARGO_DOC").is_ok() || std::env::var("DOCS_RS").is_ok() {
         return;

@@ -64,7 +64,9 @@ impl<'a> Image<'a> {
 
                 // Safe since `addr` points to data mapped onto our address space since we called
                 // `vaMapBuffer` above, which also guarantees that the data is valid for
-                // `image.data_size`.
+                // `image.data_size`. Nothing else reaches it while the image lives: a created
+                // image's buffer is its own, and for a derived one the caller of `derive_from`
+                // keeps every other access to the surface's memory away.
                 let data =
                     unsafe { std::slice::from_raw_parts_mut(addr as _, image.data_size as usize) };
                 Ok(Image {
@@ -95,7 +97,24 @@ impl<'a> Image<'a> {
     /// `surface`. On the other hand, not all `Surface`s can be derived.
     ///
     /// `visible_rect` is the visible rectangle inside `surface` that we want to access.
-    pub fn derive_from<D: SurfaceMemoryDescriptor>(
+    ///
+    /// # Safety
+    ///
+    /// The returned image is mapped for as long as it lives, as a `&mut [u8]` over `surface`'s
+    /// own memory, and the shared borrow of `surface` stops neither the surface, another image
+    /// derived from it nor an export of it from reaching that memory meanwhile. So while the
+    /// returned image lives, the caller ensures that:
+    ///
+    /// - no other CPU mapping of the surface's memory exists: no other image derived from it (an
+    ///   `Image` or a mapped [`ReusableImage`](crate::ReusableImage)), and no mapping of a
+    ///   DMA-BUF exported from it;
+    /// - nothing else reads or writes the surface's memory: no VA operation on the surface, and
+    ///   no other device or API through an import of its export, is pending or runs. `va.h` asks
+    ///   a client that accesses a surface directly to make sure it is not the target of
+    ///   concurrent rendering, so before deriving, the caller syncs the surface
+    ///   ([`Surface::sync`]) or otherwise knows that its last operation has completed; and it
+    ///   drops the image before the surface is used again.
+    pub unsafe fn derive_from<D: SurfaceMemoryDescriptor>(
         surface: &'a Surface<D>,
         visible_rect: (u32, u32),
     ) -> Result<Self, VaError> {
