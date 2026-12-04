@@ -51,29 +51,69 @@ impl Default for ProcColorProperties {
     }
 }
 
-/// Wrapper over the `VAHdrMetaData` ffi type.
-pub struct HdrMetaData(bindings::VAHdrMetaData);
+/// An HDR metadata record and the HDR10 metadata it points at, in one allocation.
+struct Hdr10Record {
+    record: bindings::VAHdrMetaData,
+    hdr10: bindings::VAHdrMetaDataHDR10,
+}
 
-impl<'a> HdrMetaData {
-    /// Creates the bindgen field
-    pub fn new(metadata_type: u32, metadata: Option<&'a [u8]>, metadata_size: u32) -> Self {
-        Self(bindings::VAHdrMetaData {
-            metadata_type: metadata_type as _,
-            metadata: metadata.map_or(ptr::null_mut(), |f| f.as_ptr() as *mut _),
-            metadata_size,
-            reserved: Default::default(),
-        })
+/// Wrapper over the `VAHdrMetaData` ffi type: an HDR metadata record and the metadata its
+/// `metadata` pointer names, in one heap allocation the wrapper owns, so both keep their address
+/// for as long as the wrapper lives, wherever the wrapper moves.
+///
+/// The allocation is held by a raw pointer, not a `Box`: the record points into it, and moving a
+/// `Box` asserts unique access to what it owns, which would invalidate that pointer.
+pub struct HdrMetaData(ptr::NonNull<Hdr10Record>);
+
+impl HdrMetaData {
+    /// An HDR10 record (`VAProcHighDynamicRangeMetadataHDR10`) owning `metadata`: the mastering
+    /// display's colour volume (SMPTE ST 2086) and the content's light levels (CTA-861.3). The
+    /// chromaticity coordinates are in units of 0.00002 (0 to 50000), the primaries in the order
+    /// green, blue, red; the mastering display's luminances in units of 0.0001 cd/m²; the maximum
+    /// content and frame-average light levels in cd/m².
+    pub fn hdr10(metadata: bindings::VAHdrMetaDataHDR10) -> Self {
+        let alloc = ptr::NonNull::from(Box::leak(Box::new(Hdr10Record {
+            record: bindings::VAHdrMetaData {
+                metadata_type:
+                    bindings::_VAProcHighDynamicRangeMetadataType_VAProcHighDynamicRangeMetadataHDR10,
+                metadata: ptr::null_mut(),
+                metadata_size: std::mem::size_of::<bindings::VAHdrMetaDataHDR10>() as u32,
+                reserved: Default::default(),
+            },
+            hdr10: metadata,
+        })));
+        let p = alloc.as_ptr();
+        // SAFETY: `p` is the allocation just made, which nothing else points at yet.
+        unsafe { (*p).record.metadata = (&raw mut (*p).hdr10).cast() };
+        Self(alloc)
+    }
+
+    /// The record, at the address it keeps while the wrapper lives.
+    fn record(&self) -> *mut bindings::VAHdrMetaData {
+        // SAFETY: the allocation lives as long as `self`.
+        unsafe { &raw mut (*self.0.as_ptr()).record }
+    }
+
+    /// Returns the inner FFI type. Useful for testing purposes.
+    pub fn inner(&self) -> &bindings::VAHdrMetaData {
+        // SAFETY: the allocation lives as long as `self`, and nothing writes to it after `hdr10`.
+        unsafe { &*self.record() }
+    }
+}
+
+impl Drop for HdrMetaData {
+    fn drop(&mut self) {
+        // SAFETY: the allocation came from `Box::leak` in `hdr10` and is freed only here.
+        drop(unsafe { Box::from_raw(self.0.as_ptr()) });
     }
 }
 
 /// Wrapper over the `VAProcPipelineParameterBuffer` FFI type.
 ///
 /// The structure points at data this wrapper owns (the regions, filters, references, blend
-/// states, additional outputs and HDR metadata records), which the driver reads when the buffer
-/// is rendered: the [`Buffer`](crate::Buffer) made of it keeps it for its own lifetime. The bytes
-/// an HDR metadata record's `metadata` pointer names are not the wrapper's: they stay the
-/// caller's, which [`HdrMetaData::new`] borrows for a lifetime its result does not carry, so
-/// nothing keeps them until the render.
+/// states, additional outputs, and the output HDR metadata record with the metadata it owns),
+/// which the driver reads when the buffer is rendered: the [`Buffer`](crate::Buffer) made of it
+/// keeps it for its own lifetime.
 pub struct ProcPipelineParameterBuffer {
     c_params: Box<bindings::VAProcPipelineParameterBuffer>,
 
@@ -85,7 +125,7 @@ pub struct ProcPipelineParameterBuffer {
     backward_references: Option<Vec<bindings::VASurfaceID>>,
     blend_state: Option<Vec<BlendState>>,
     additional_outputs: Option<Vec<bindings::VASurfaceID>>,
-    output_hdr_metadata: Option<Vec<HdrMetaData>>,
+    output_hdr_metadata: Option<HdrMetaData>,
 }
 
 impl ProcPipelineParameterBuffer {
@@ -112,7 +152,7 @@ impl ProcPipelineParameterBuffer {
         input_color_properties: ProcColorProperties,
         output_color_properties: ProcColorProperties,
         processing_mode: u32,
-        output_hdr_metadata: Option<Vec<HdrMetaData>>,
+        output_hdr_metadata: Option<HdrMetaData>,
     ) -> Self {
         let mut slf = Self {
             // SAFETY: The VA-API structures are C-compatible so zeroing is safe.
@@ -182,12 +222,11 @@ impl ProcPipelineParameterBuffer {
             input_color_properties: input_color_properties.0,
             output_color_properties: output_color_properties.0,
             processing_mode,
+            // One record: libva reads `output_hdr_metadata` as a single `VAHdrMetaData`.
             output_hdr_metadata: slf
                 .output_hdr_metadata
-                .as_deref()
-                .map_or(ptr::null_mut(), |o| {
-                    o.as_ptr() as *mut bindings::VAHdrMetaData
-                }),
+                .as_ref()
+                .map_or(ptr::null_mut(), HdrMetaData::record),
             va_reserved: Default::default(),
         });
 
@@ -203,3 +242,6 @@ impl ProcPipelineParameterBuffer {
         self.c_params.as_ref()
     }
 }
+
+#[cfg(test)]
+mod tests;
