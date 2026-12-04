@@ -39,6 +39,16 @@ use crate::VaError;
 pub struct Buffer {
     context: Rc<Context>,
     id: bindings::VABufferID,
+    /// What a video-processing pipeline's parameters point at: its input and output regions,
+    /// filters, references, blend states, additional outputs and HDR metadata records
+    /// (`VAHdrMetaData`). `vaCreateBuffer` copies the `VAProcPipelineParameterBuffer` structure
+    /// alone, its pointers with it, and the driver follows those pointers when the buffer is
+    /// rendered (`vaRenderPicture`), so what they point at lives as long as the buffer. The bytes
+    /// an HDR metadata record's own `metadata` pointer names are not kept: they stay the caller's,
+    /// which `HdrMetaData::new` borrows for a lifetime its result does not carry, so they can be
+    /// gone before the render reads them. `None` for every other buffer type, whose data the copy
+    /// holds whole.
+    _pointees: Option<ProcPipelineParameterBuffer>,
 }
 
 impl Buffer {
@@ -319,9 +329,15 @@ impl Buffer {
             )
         })?;
 
+        let _pointees = match type_ {
+            BufferType::ProcPipelineParameter(params) => Some(params),
+            _ => None,
+        };
+
         Ok(Self {
             context,
             id: buffer_id,
+            _pointees,
         })
     }
 
@@ -396,6 +412,7 @@ impl Buffer {
         Ok(Self {
             context,
             id: buffer_id,
+            _pointees: None,
         })
     }
 }

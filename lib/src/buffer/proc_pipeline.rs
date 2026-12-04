@@ -67,6 +67,13 @@ impl<'a> HdrMetaData {
 }
 
 /// Wrapper over the `VAProcPipelineParameterBuffer` FFI type.
+///
+/// The structure points at data this wrapper owns (the regions, filters, references, blend
+/// states, additional outputs and HDR metadata records), which the driver reads when the buffer
+/// is rendered: the [`Buffer`](crate::Buffer) made of it keeps it for its own lifetime. The bytes
+/// an HDR metadata record's `metadata` pointer names are not the wrapper's: they stay the
+/// caller's, which [`HdrMetaData::new`] borrows for a lifetime its result does not carry, so
+/// nothing keeps them until the render.
 pub struct ProcPipelineParameterBuffer {
     c_params: Box<bindings::VAProcPipelineParameterBuffer>,
 
